@@ -1,0 +1,22 @@
+# Configuración de la app para Shopify CLI (`shopify app deploy`).
+# Reemplaza client_id y las URL por las tuyas. Ver docs/shopify.md.
+client_id = "REEMPLAZAR_CON_EL_CLIENT_ID"
+name = "QuickPay"
+application_url = "https://quickpay-app.example.com"
+embedded = false
+
+[access_scopes]
+# read_orders: leer el pedido y su saldo · write_orders: orderMarkAsPaid, metacampos y etiquetas del pedido.
+scopes = "read_orders,write_orders"
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = [ "orders/create" ]
+  uri = "https://quickpay-app.example.com/webhooks/shopify/orders-create"
+
+  # Obligatorios para apps públicas de la App Store. Esta app no guarda datos de clientes.
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+  uri = "https://quickpay-app.example.com/webhooks/shopify/compliance"

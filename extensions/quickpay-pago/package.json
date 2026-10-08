@@ -1,0 +1,13 @@
+{
+  "name": "quickpay-pago",
+  "private": true,
+  "version": "0.1.0",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@shopify/ui-extensions": "2026.7.x",
+    "preact": "^10.27.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2"
+  }
+}

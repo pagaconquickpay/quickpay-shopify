@@ -1,0 +1,24 @@
+{
+  "name": "quickpay-shopify",
+  "version": "0.1.0",
+  "private": true,
+  "description": "App de Shopify (método de pago manual + enlace de pago de QuickPay) para una sola tienda.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/server.js",
+    "test": "tsc -p tsconfig.json && node --test --test-concurrency=1 dist/test/*.test.js",
+    "typecheck:extension": "tsc -p extensions/quickpay-pago/tsconfig.json"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^22.18.0",
+    "typescript": "^5.9.2"
+  }
+}

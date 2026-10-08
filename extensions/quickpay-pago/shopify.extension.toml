@@ -1,0 +1,22 @@
+# Extensión de interfaz: muestra el botón "Pagar con QuickPay" (o el estado del pago) en la
+# página de gracias y en la página de estado del pedido. Los dos son "block targets": el comercio
+# los coloca en el editor de pago y cuentas (Configuración › Pago › Personalizar).
+api_version = "2026-07"
+
+[[extensions]]
+name = "Paga con QuickPay"
+handle = "quickpay-pago"
+type = "ui_extension"
+
+[extensions.capabilities]
+# fetch() al servidor de la app. Requiere solicitar "network access" en el panel de la app
+# (API access requests) antes de publicar la extensión.
+network_access = true
+
+[[extensions.targeting]]
+module = "./src/Gracias.jsx"
+target = "purchase.thank-you.block.render"
+
+[[extensions.targeting]]
+module = "./src/EstadoPedido.jsx"
+target = "customer-account.order-status.block.render"
