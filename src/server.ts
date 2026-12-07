@@ -51,7 +51,7 @@ export function crearApp(cfg: Config, servicio: Servicio, db: Db, log: Log = log
       res.json({ ok: true, duplicado: true });
       return;
     }
-    let pedido: { id?: number | string; admin_graphql_api_id?: string; payment_gateway_names?: string[]; checkout_token?: string };
+    let pedido: { id?: number | string; admin_graphql_api_id?: string; payment_gateway_names?: string[]; cart_token?: string };
     try {
       pedido = JSON.parse(cuerpo.toString('utf8'));
     } catch {
@@ -66,7 +66,9 @@ export function crearApp(cfg: Config, servicio: Servicio, db: Db, log: Log = log
     }
     try {
       const gid = pedido.admin_graphql_api_id || gidPedido(String(pedido.id));
-      const r = await servicio.asegurarEnlace(gid, undefined, pedido.checkout_token);
+      // cart_token (no checkout_token): es el que va en /checkouts/cn/<token>/thank-you. Con checkout_token Shopify manda
+      // al inicio de la tienda (Tecnimundo, 7-dic).
+      const r = await servicio.asegurarEnlace(gid, undefined, pedido.cart_token);
       res.json({ ok: true, estado: r.estado });
     } catch (e) {
       if (eventoId) db.olvidarEvento(`shopify:${eventoId}`); // que el reintento de Shopify lo procese
@@ -150,8 +152,7 @@ export function crearApp(cfg: Config, servicio: Servicio, db: Db, log: Log = log
       return;
     }
     try {
-      // checkout_token: lo manda la extensión; sólo sirve para armar la vuelta a la página de gracias de ESTA tienda.
-      const r = await servicio.estadoParaCliente(gidPedido(id), claims.sub, req.query.checkout_token);
+      const r = await servicio.estadoParaCliente(gidPedido(id), claims.sub);
       if (r === 'prohibido') {
         res.status(403).json({ error: 'pedido_ajeno' });
         return;

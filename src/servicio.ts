@@ -40,7 +40,7 @@ export class Servicio {
    * Devuelve el enlace vigente del pedido o lo crea. Idempotente: el webhook orders/create y la
    * extensión pueden llamarlo a la vez; ambos mandan la misma idempotency_key y reciben el mismo enlace.
    */
-  async asegurarEnlace(gid: string, pedidoYa?: PedidoShopify | null, checkoutToken?: unknown): Promise<EstadoParaCliente> {
+  async asegurarEnlace(gid: string, pedidoYa?: PedidoShopify | null, cartToken?: unknown): Promise<EstadoParaCliente> {
     const fila = this.db.pedido(gid);
     if (fila && (fila.estado_local === 'pagado' || fila.estado_local === 'revision')) return { estado: fila.estado_local };
 
@@ -57,7 +57,7 @@ export class Servicio {
     }
     const modo = modoDeLlave(this.cfg.quickpayKey);
     this.db.crearPedidoSiNoExiste(gid, pedido.name);
-    const gracias = urlGracias(this.cfg.shop, checkoutToken);
+    const gracias = urlGracias(this.cfg.shop, cartToken);
     if (gracias) this.db.guardarVolver(gid, gracias);
     // Primero la página de gracias (el cliente ve su pedido pagado sin iniciar sesión); si no se conoce, la del pedido.
     const volver = this.db.pedido(gid)?.volver_url ?? pedido.statusPageUrl;
@@ -264,7 +264,7 @@ export class Servicio {
   }
 
   /** Lo que ve el cliente en la página de gracias / estado del pedido. */
-  async estadoParaCliente(gid: string, sub?: string, checkoutToken?: unknown): Promise<EstadoParaCliente | 'prohibido'> {
+  async estadoParaCliente(gid: string, sub?: string): Promise<EstadoParaCliente | 'prohibido'> {
     const fila = this.db.pedido(gid);
     if (fila?.estado_local === 'pagado') return { estado: 'pagado' };
     if (fila?.estado_local === 'revision') return { estado: 'revision' };
@@ -281,7 +281,7 @@ export class Servicio {
       if (['procesando', 'revision', 'cobrando'].includes(estado)) return { estado: 'procesando' };
     }
     if (fila?.estado_local === 'marcando') return { estado: 'procesando' };
-    return this.asegurarEnlace(gid, pedido, checkoutToken);
+    return this.asegurarEnlace(gid, pedido);
   }
 
   enlaceVigente(gid: string): FilaEnlace | undefined {

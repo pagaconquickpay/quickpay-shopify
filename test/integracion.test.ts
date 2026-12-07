@@ -22,7 +22,7 @@ const PUERTO_MOCK = 8797;
 const MOCK = `http://127.0.0.1:${PUERTO_MOCK}`;
 
 // ── Shopify simulado ────────────────────────────────────────────────────
-interface PedidoFalso { id: string; name: string; gateways: string[]; currency: string; outstanding: number; status: string; customer: string | null; cancelled: boolean; existe: boolean; protegido?: boolean; checkoutToken?: string }
+interface PedidoFalso { id: string; name: string; gateways: string[]; currency: string; outstanding: number; status: string; customer: string | null; cancelled: boolean; existe: boolean; protegido?: boolean; cartToken?: string }
 const pedidos = new Map<string, PedidoFalso>();
 let markCalls = 0;
 let fallarMark = 0;
@@ -80,7 +80,7 @@ const nuevoPedido = (n: number, extra: Partial<PedidoFalso> = {}): PedidoFalso =
   return p;
 };
 async function ordersCreate(p: PedidoFalso, { hmacMalo = false, eventId = `ev-${Math.random()}` } = {}) {
-  const cuerpo = JSON.stringify({ id: Number(p.id.split('/').pop()), admin_graphql_api_id: p.id, payment_gateway_names: p.gateways, name: p.name, ...(p.checkoutToken ? { checkout_token: p.checkoutToken } : {}) });
+  const cuerpo = JSON.stringify({ id: Number(p.id.split('/').pop()), admin_graphql_api_id: p.id, payment_gateway_names: p.gateways, name: p.name, ...(p.cartToken ? { cart_token: p.cartToken, checkout_token: 'c6809558afe192b8980dcceca270961f' } : {}) });
   const hmac = createHmac('sha256', hmacMalo ? 'otro' : CLIENT_SECRET).update(cuerpo).digest('base64');
   const r = await fetch(`${APP}/webhooks/shopify/orders-create`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-shopify-hmac-sha256': hmac, 'x-shopify-shop-domain': SHOP, 'x-shopify-topic': 'orders/create', 'x-shopify-event-id': eventId }, body: cuerpo });
   return { status: r.status, body: (await r.json()) as Record<string, unknown> };
@@ -282,28 +282,16 @@ test('sin acceso a statusPageUrl: igual crea el enlace y la vuelta va al pedido 
   assert.equal(creado.failure_url, 'https://shopify.com/777/account/orders/1011', 'si vence o lo rechazan, también vuelve al pedido');
 });
 
-test('vuelta a la página de gracias: con el checkout_token del webhook o de la extensión, y nada fuera de la tienda', async () => {
+test('vuelta a la página de gracias: con el cart_token del webhook (nunca el checkout_token) y nada fuera de la tienda', async () => {
   const enlaceDe = async (gid: string) => (await mockApi('/_mock/links')).links.find((x: { id: string }) => x.id === linkDe(gid)!.link_id);
-  // 1) El webhook orders/create trae checkout_token: la vuelta es la página de gracias de la tienda, aunque statusPageUrl esté negado.
-  const a = nuevoPedido(1021, { protegido: true, checkoutToken: 'hWNK1UWPnWscExkPS2jBG9mk' });
+  // El webhook orders/create trae cart_token y checkout_token: la vuelta usa cart_token, aunque statusPageUrl esté negado.
+  const a = nuevoPedido(1021, { protegido: true, cartToken: 'hWNK1WG2QNJsXkTUEmMhqaLC' });
   assert.equal((await ordersCreate(a)).body.estado, 'pendiente');
   const ea = await enlaceDe(a.id);
-  assert.equal(ea.success_url, `https://${SHOP}/checkouts/cn/hWNK1UWPnWscExkPS2jBG9mk/thank-you`);
+  assert.equal(ea.success_url, `https://${SHOP}/checkouts/cn/hWNK1WG2QNJsXkTUEmMhqaLC/thank-you`);
   assert.equal(ea.failure_url, ea.success_url);
-
-  // 2) Sin webhook, la extensión lo manda en /api/pago.
+  // Sin webhook (la extensión llega primero): queda la página del pedido, y el parámetro de la extensión se ignora.
   const b = nuevoPedido(1022, { protegido: true });
-  assert.equal((await apiPago('1022', tokenOk(), 'tokenDeLaExtension123')).body.estado, 'pendiente');
-  assert.equal((await enlaceDe(b.id)).success_url, `https://${SHOP}/checkouts/cn/tokenDeLaExtension123/thank-you`);
-
-  // 3) Un token con caracteres raros no arma ninguna URL: queda la página del pedido.
-  const c = nuevoPedido(1023, { protegido: true });
-  assert.equal((await apiPago('1023', tokenOk(), 'x/../../evil.com?a=b')).body.estado, 'pendiente');
-  assert.equal((await enlaceDe(c.id)).success_url, 'https://shopify.com/777/account/orders/1023');
-
-  // 4) La primera página conocida no se cambia después.
-  const d = nuevoPedido(1024, { protegido: true, checkoutToken: 'primerToken00001' });
-  await ordersCreate(d);
-  await apiPago('1024', tokenOk(), 'otroToken0000002');
-  assert.equal(app.servicio['db'].pedido(d.id)?.volver_url, `https://${SHOP}/checkouts/cn/primerToken00001/thank-you`);
+  assert.equal((await apiPago('1022', tokenOk(), 'hWNK1inventadoXX')).body.estado, 'pendiente');
+  assert.equal((await enlaceDe(b.id)).success_url, 'https://shopify.com/777/account/orders/1022');
 });

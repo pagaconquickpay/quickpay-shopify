@@ -134,15 +134,16 @@ export class ShopifyAdmin {
 }
 
 /**
- * Página de gracias de la compra, armada con el token del checkout. Si el cliente la vuelve a abrir desde el mismo
+ * Página de gracias de la compra, armada con el cart_token del pedido (el de /checkouts/cn/<token>; el checkout_token
+ * de 32 caracteres NO sirve: Shopify manda al inicio de la tienda). Si el cliente la vuelve a abrir desde el mismo
  * navegador, Shopify lo lleva a su pedido con el estado del pago y sin pedirle que inicie sesión (probado el 7-dic-2026).
  * La página del pedido en la cuenta del cliente (shopify.com/<tienda>/account/orders/<id>) sí pide sesión, y
  * statusPageUrl sólo se lo da Shopify a las apps que revisa. Sólo se arma con el dominio de la propia tienda.
  */
-export function urlGracias(shop: string, checkoutToken: unknown): string | null {
-  if (typeof checkoutToken !== 'string' || !/^[A-Za-z0-9_-]{8,80}$/.test(checkoutToken)) return null;
+export function urlGracias(shop: string, cartToken: unknown): string | null {
+  if (typeof cartToken !== 'string' || !/^[A-Za-z0-9_-]{8,80}$/.test(cartToken)) return null;
   if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop)) return null;
-  return `https://${shop}/checkouts/cn/${checkoutToken}/thank-you`;
+  return `https://${shop}/checkouts/cn/${cartToken}/thank-you`;
 }
 
 export const gidPedido = (id: string | number): string => {

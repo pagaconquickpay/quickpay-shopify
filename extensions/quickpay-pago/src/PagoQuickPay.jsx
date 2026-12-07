@@ -5,9 +5,9 @@ import { APP_URL } from './config.js';
  * Muestra el estado del cobro de QuickPay de un pedido y, si falta pagar, el botón al enlace.
  * El estado lo decide el servidor de la app (que consulta a QuickPay), nunca la URL de regreso.
  *
- * @param {{ orderId: string | undefined, checkoutToken?: string | null, obtenerToken: () => Promise<string> }} props
+ * @param {{ orderId: string | undefined, obtenerToken: () => Promise<string> }} props
  */
-export function PagoQuickPay({ orderId, checkoutToken, obtenerToken }) {
+export function PagoQuickPay({ orderId, obtenerToken }) {
   const [r, setR] = useState(/** @type {{estado: string, url?: string, monto?: number, prueba?: boolean}} */ ({ estado: 'cargando' }));
 
   useEffect(() => {
@@ -19,8 +19,7 @@ export function PagoQuickPay({ orderId, checkoutToken, obtenerToken }) {
     const consultar = async () => {
       try {
         const token = await obtenerToken();
-        const ct = checkoutToken ? `&checkout_token=${encodeURIComponent(checkoutToken)}` : '';
-        const resp = await fetch(`${APP_URL}/api/pago?order_id=${encodeURIComponent(orderId)}${ct}`, {
+        const resp = await fetch(`${APP_URL}/api/pago?order_id=${encodeURIComponent(orderId)}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
         const d = resp.ok ? await resp.json() : { estado: resp.status === 403 ? 'no_aplica' : 'error' };
