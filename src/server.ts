@@ -51,7 +51,7 @@ export function crearApp(cfg: Config, servicio: Servicio, db: Db, log: Log = log
       res.json({ ok: true, duplicado: true });
       return;
     }
-    let pedido: { id?: number | string; admin_graphql_api_id?: string; payment_gateway_names?: string[] };
+    let pedido: { id?: number | string; admin_graphql_api_id?: string; payment_gateway_names?: string[]; checkout_token?: string };
     try {
       pedido = JSON.parse(cuerpo.toString('utf8'));
     } catch {
@@ -66,7 +66,7 @@ export function crearApp(cfg: Config, servicio: Servicio, db: Db, log: Log = log
     }
     try {
       const gid = pedido.admin_graphql_api_id || gidPedido(String(pedido.id));
-      const r = await servicio.asegurarEnlace(gid);
+      const r = await servicio.asegurarEnlace(gid, undefined, pedido.checkout_token);
       res.json({ ok: true, estado: r.estado });
     } catch (e) {
       if (eventoId) db.olvidarEvento(`shopify:${eventoId}`); // que el reintento de Shopify lo procese
@@ -150,7 +150,8 @@ export function crearApp(cfg: Config, servicio: Servicio, db: Db, log: Log = log
       return;
     }
     try {
-      const r = await servicio.estadoParaCliente(gidPedido(id), claims.sub);
+      // checkout_token: lo manda la extensión; sólo sirve para armar la vuelta a la página de gracias de ESTA tienda.
+      const r = await servicio.estadoParaCliente(gidPedido(id), claims.sub, req.query.checkout_token);
       if (r === 'prohibido') {
         res.status(403).json({ error: 'pedido_ajeno' });
         return;

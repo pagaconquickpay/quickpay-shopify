@@ -10,5 +10,5 @@ export default async () => {
 
 function Extension() {
   const orderId = shopify.orderConfirmation.value?.order?.id;
-  return <PagoQuickPay orderId={orderId} obtenerToken={() => shopify.sessionToken.get()} />;
+  return <PagoQuickPay orderId={orderId} checkoutToken={shopify.checkoutToken?.value} obtenerToken={() => shopify.sessionToken.get()} />;
 }

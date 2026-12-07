@@ -15,6 +15,8 @@ export interface FilaPedido {
   revisar: number; // 1 = consultar periódicamente
   ultima_consulta: number;
   nota: string | null;
+  /** A dónde vuelve el cliente al pagar: su página de gracias (ver urlGracias). */
+  volver_url: string | null;
   creado: number;
   actualizado: number;
 }
@@ -72,6 +74,14 @@ export class Db {
         recibido INTEGER NOT NULL
       );
     `);
+    // Columna agregada el 7-dic-2026: bases creadas antes no la tienen.
+    const cols = this.sql.prepare('PRAGMA table_info(pedidos)').all() as { name: string }[];
+    if (!cols.some((c) => c.name === 'volver_url')) this.sql.exec('ALTER TABLE pedidos ADD COLUMN volver_url TEXT');
+  }
+
+  /** Guarda la página de regreso del pedido la primera vez que se conoce; no la cambia después. */
+  guardarVolver(gid: string, url: string): void {
+    this.sql.prepare('UPDATE pedidos SET volver_url = ? WHERE order_gid = ? AND volver_url IS NULL').run(url, gid);
   }
 
   pedido(gid: string): FilaPedido | undefined {

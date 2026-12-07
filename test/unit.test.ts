@@ -4,7 +4,7 @@ import { createHmac } from 'node:crypto';
 import { firmarQuickPay, verificarQuickPay, verificarSessionToken, verificarShopifyWebhook } from '../src/firmas.js';
 import { aBolivares, conceptoCorto, enlaceCoincide, idempotencyKey, mismosCentimos, precioPedido, tasaDelEnlace, type Enlace } from '../src/quickpay.js';
 import { cargarConfig, parseTasa } from '../src/config.js';
-import { gidPedido } from '../src/shopify.js';
+import { gidPedido, urlGracias } from '../src/shopify.js';
 
 const cuerpo = '{"type":"link.pagado","data":{"link_id":"a","monto":150,"concepto":"Pedido #1001 · Ñandú"}}';
 const ahora = 1791468202;
@@ -116,4 +116,13 @@ test('enlace devuelto: coincide con el precio pedido y trae su tasa', () => {
   assert.equal(enlaceCoincide({ ...base, monto: 1500.5 }, ves), true);
   assert.equal(enlaceCoincide({ ...base, monto: 1500.49 }, ves), false);
   assert.equal(tasaDelEnlace({ ...base, monto: 1500.5 }, ves), 1);
+});
+
+test('urlGracias: sólo arma la página de gracias de la propia tienda con un token limpio', () => {
+  assert.equal(urlGracias('demo.myshopify.com', 'hWNK1UWPnWscExkPS2jBG9mk'), 'https://demo.myshopify.com/checkouts/cn/hWNK1UWPnWscExkPS2jBG9mk/thank-you');
+  for (const malo of [undefined, null, 123, '', 'corto', 'a/b/../c0000000', 'abc?x=1000000000', 'x'.repeat(81), 'evil.com#00000000']) {
+    assert.equal(urlGracias('demo.myshopify.com', malo), null, String(malo));
+  }
+  assert.equal(urlGracias('evil.com', 'hWNK1UWPnWscExkPS2jBG9mk'), null, 'dominio que no es de Shopify');
+  assert.equal(urlGracias('demo.myshopify.com.evil.com', 'hWNK1UWPnWscExkPS2jBG9mk'), null);
 });

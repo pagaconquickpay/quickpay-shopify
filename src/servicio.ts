@@ -7,7 +7,7 @@ import type { Config } from './config.js';
 import { modoDeLlave } from './config.js';
 import type { Db, FilaEnlace } from './db.js';
 import { aBolivares, conceptoCorto, enlaceCoincide, idempotencyKey, mismosCentimos, precioPedido, QuickPayError, tasaDelEnlace, type Enlace, type QuickPayApi } from './quickpay.js';
-import type { PedidoShopify, ShopifyAdmin } from './shopify.js';
+import { urlGracias, type PedidoShopify, type ShopifyAdmin } from './shopify.js';
 
 export type Log = (nivel: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
 
@@ -40,7 +40,7 @@ export class Servicio {
    * Devuelve el enlace vigente del pedido o lo crea. Idempotente: el webhook orders/create y la
    * extensión pueden llamarlo a la vez; ambos mandan la misma idempotency_key y reciben el mismo enlace.
    */
-  async asegurarEnlace(gid: string, pedidoYa?: PedidoShopify | null): Promise<EstadoParaCliente> {
+  async asegurarEnlace(gid: string, pedidoYa?: PedidoShopify | null, checkoutToken?: unknown): Promise<EstadoParaCliente> {
     const fila = this.db.pedido(gid);
     if (fila && (fila.estado_local === 'pagado' || fila.estado_local === 'revision')) return { estado: fila.estado_local };
 
@@ -57,6 +57,10 @@ export class Servicio {
     }
     const modo = modoDeLlave(this.cfg.quickpayKey);
     this.db.crearPedidoSiNoExiste(gid, pedido.name);
+    const gracias = urlGracias(this.cfg.shop, checkoutToken);
+    if (gracias) this.db.guardarVolver(gid, gracias);
+    // Primero la página de gracias (el cliente ve su pedido pagado sin iniciar sesión); si no se conoce, la del pedido.
+    const volver = this.db.pedido(gid)?.volver_url ?? pedido.statusPageUrl;
 
     const vigente = fila?.link_vigente ? this.db.enlace(fila.link_vigente) : undefined;
     // En divisa el monto en Bs lo fijó QuickPay con su tasa: el enlace sigue sirviendo si el saldo, a ESA tasa, da lo mismo.
@@ -78,10 +82,11 @@ export class Servicio {
         expira_horas: this.cfg.expiraHoras,
         metadata: { shopify_order: numero, shopify_name: pedido.name.slice(0, 200), tienda: this.cfg.shop.slice(0, 200) },
         idempotency_key: idempotencyKey(numero, intento),
-        // success_url y failure_url: la página del pedido en Shopify. Al pagar, QuickPay vuelve ahí a los 3 s; si el enlace
-        // venció, se canceló o el cliente elige «Cancelar y volver» tras un rechazo, también vuelve ahí y la página del pedido
-        // le ofrece un enlace nuevo. Sin esto el cliente se quedaba en la página de QuickPay sin saber qué hacer (7-dic).
-        ...(pedido.statusPageUrl?.startsWith('https://') && pedido.statusPageUrl.length <= 400 ? { success_url: pedido.statusPageUrl, failure_url: pedido.statusPageUrl } : {}),
+        // success_url y failure_url: la página de gracias de la compra (o la del pedido). Al pagar, QuickPay vuelve ahí a los
+        // 3 s y el cliente ve su pedido pagado; si el enlace venció, se canceló o el cliente elige «Cancelar y volver» tras un
+        // rechazo, también vuelve ahí y la página le ofrece un enlace nuevo. Sin esto el cliente se quedaba en la página de
+        // QuickPay sin saber qué hacer (7-dic), y con la página de la cuenta del cliente caía en «Iniciar sesión» (7-dic, #1002).
+        ...(volver?.startsWith('https://') && volver.length <= 400 ? { success_url: volver, failure_url: volver } : {}),
       };
       let r: Enlace;
       try {
@@ -259,7 +264,7 @@ export class Servicio {
   }
 
   /** Lo que ve el cliente en la página de gracias / estado del pedido. */
-  async estadoParaCliente(gid: string, sub?: string): Promise<EstadoParaCliente | 'prohibido'> {
+  async estadoParaCliente(gid: string, sub?: string, checkoutToken?: unknown): Promise<EstadoParaCliente | 'prohibido'> {
     const fila = this.db.pedido(gid);
     if (fila?.estado_local === 'pagado') return { estado: 'pagado' };
     if (fila?.estado_local === 'revision') return { estado: 'revision' };
@@ -276,7 +281,7 @@ export class Servicio {
       if (['procesando', 'revision', 'cobrando'].includes(estado)) return { estado: 'procesando' };
     }
     if (fila?.estado_local === 'marcando') return { estado: 'procesando' };
-    return this.asegurarEnlace(gid, pedido);
+    return this.asegurarEnlace(gid, pedido, checkoutToken);
   }
 
   enlaceVigente(gid: string): FilaEnlace | undefined {
