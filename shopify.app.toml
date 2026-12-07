@@ -1,13 +1,18 @@
 # Configuración de la app para Shopify CLI (`shopify app deploy`).
-# Reemplaza client_id y las URL por las tuyas. Ver docs/shopify.md.
+# Reemplaza client_id y las URL por las tuyas. Ver README.md.
 client_id = "REEMPLAZAR_CON_EL_CLIENT_ID"
 name = "QuickPay"
 application_url = "https://quickpay-app.example.com"
 embedded = false
 
+[auth]
+# Shopify CLI 5 exige esta sección aunque la app entre con client credentials y no use este callback.
+redirect_urls = [ "https://quickpay-app.example.com/auth/callback" ]
+
 [access_scopes]
 # read_orders: leer el pedido y su saldo · write_orders: orderMarkAsPaid, metacampos y etiquetas del pedido.
-scopes = "read_orders,write_orders"
+# read_customers: sólo customer { id } del pedido, para que un comprador no vea el estado del pago de otro.
+scopes = "read_orders,write_orders,read_customers"
 
 [webhooks]
 api_version = "2026-10"

@@ -6,7 +6,7 @@
 import type { Config } from './config.js';
 import { modoDeLlave } from './config.js';
 import type { Db, FilaEnlace } from './db.js';
-import { aBolivares, conceptoCorto, idempotencyKey, mismosCentimos, QuickPayError, type Enlace, type QuickPayApi } from './quickpay.js';
+import { aBolivares, conceptoCorto, enlaceCoincide, idempotencyKey, mismosCentimos, precioPedido, QuickPayError, tasaDelEnlace, type Enlace, type QuickPayApi } from './quickpay.js';
 import type { PedidoShopify, ShopifyAdmin } from './shopify.js';
 
 export type Log = (nivel: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
@@ -50,16 +50,20 @@ export class Servicio {
     if (pedido.displayFinancialStatus === 'PAID') return { estado: 'pagado' };
     if (pedido.cancelledAt) return { estado: 'cancelado' };
 
-    const calc = aBolivares(pedido.totalOutstanding, pedido.currencyCode, this.cfg.monedaModo, this.cfg.tasa);
-    if (!calc.ok) {
-      this.log('error', 'No se pudo calcular el monto en VES', { pedido: pedido.name, error: calc.error, moneda: pedido.currencyCode });
+    const precio = precioPedido(pedido.totalOutstanding, pedido.currencyCode, this.cfg.monedaModo, this.cfg.tasa);
+    if (!precio.ok) {
+      this.log('error', 'No se pudo calcular el monto a cobrar', { pedido: pedido.name, error: precio.error, moneda: pedido.currencyCode });
       return { estado: 'error' };
     }
     const modo = modoDeLlave(this.cfg.quickpayKey);
     this.db.crearPedidoSiNoExiste(gid, pedido.name);
 
     const vigente = fila?.link_vigente ? this.db.enlace(fila.link_vigente) : undefined;
-    if (vigente && mismosCentimos(vigente.monto, calc.monto) && vigente.modo === modo && vigente.expira > Date.now() + 600_000) {
+    // En divisa el monto en Bs lo fijó QuickPay con su tasa: el enlace sigue sirviendo si el saldo, a ESA tasa, da lo mismo.
+    const vigenteSirve = vigente && (precio.montoVes !== null
+      ? mismosCentimos(vigente.monto, precio.montoVes)
+      : vigente.tasa > 0 && mismosCentimos(vigente.monto, Math.round(precio.envio.monto * vigente.tasa * 100) / 100));
+    if (vigente && vigenteSirve && vigente.modo === modo && vigente.expira > Date.now() + 600_000) {
       return { estado: 'pendiente', url: vigente.url, monto: vigente.monto, prueba: modo === 'test' };
     }
 
@@ -68,18 +72,32 @@ export class Servicio {
     let enlace: Enlace | null = null;
     for (let vuelta = 0; vuelta < 3 && !enlace; vuelta++) {
       const cuerpo = {
-        monto: calc.monto,
+        monto: precio.envio.monto,
+        moneda: precio.envio.moneda,
         concepto: conceptoCorto(`Pedido ${pedido.name}`),
         expira_horas: this.cfg.expiraHoras,
         metadata: { shopify_order: numero, shopify_name: pedido.name.slice(0, 200), tienda: this.cfg.shop.slice(0, 200) },
         idempotency_key: idempotencyKey(numero, intento),
-        ...(pedido.statusPageUrl?.startsWith('https://') && pedido.statusPageUrl.length <= 400 ? { success_url: pedido.statusPageUrl } : {}),
+        // success_url y failure_url: la página del pedido en Shopify. Al pagar, QuickPay vuelve ahí a los 3 s; si el enlace
+        // venció, se canceló o el cliente elige «Cancelar y volver» tras un rechazo, también vuelve ahí y la página del pedido
+        // le ofrece un enlace nuevo. Sin esto el cliente se quedaba en la página de QuickPay sin saber qué hacer (7-dic).
+        ...(pedido.statusPageUrl?.startsWith('https://') && pedido.statusPageUrl.length <= 400 ? { success_url: pedido.statusPageUrl, failure_url: pedido.statusPageUrl } : {}),
       };
       let r: Enlace;
       try {
         r = await this.qp.crearEnlace(cuerpo);
       } catch (e) {
         const st = e instanceof QuickPayError ? e.status : 0;
+        if (e instanceof QuickPayError && e.codigo === 'tasa_no_disponible') {
+          // QuickPay no tiene una tasa BCV confiable (más de 72 h o un salto raro): no se cobra con una tasa vieja.
+          // El pedido queda sin enlace; la página del pedido lo vuelve a intentar cuando el cliente la abra.
+          this.log('error', 'Tasa BCV no disponible en QuickPay: el pedido queda sin enlace por ahora', { pedido: pedido.name, moneda: precio.envio.moneda });
+          return { estado: 'error' };
+        }
+        if (e instanceof QuickPayError && e.codigo === 'idempotency_key_reutilizada') {
+          intento++; // esa llave ya tiene un enlace con otro precio en divisa (el saldo cambió): se usa la siguiente
+          continue;
+        }
         if ((st === 0 || st >= 500) && vuelta === 0) {
           this.log('warn', 'Reintentando crear enlace con la misma idempotency_key', { pedido: pedido.name, error: String(e) });
           continue; // misma llave: si el primer intento llegó, QuickPay devuelve el mismo enlace
@@ -87,20 +105,22 @@ export class Servicio {
         throw e;
       }
       if (r.estado === 'pagado') {
-        this.guardar(gid, r, calc.monto, calc.tasa, modo, intento);
+        this.guardar(gid, r, Number(r.monto), tasaDelEnlace(r, precio), modo, intento);
         await this.aplicarPago(r.id, r.txn_id ?? '', r.monto, '', 'consulta');
         return { estado: 'pagado' };
       }
-      if (!mismosCentimos(r.monto, calc.monto) || r.estado === 'expirado' || r.estado === 'cancelado') {
+      if (!enlaceCoincide(r, precio) || r.estado === 'expirado' || r.estado === 'cancelado') {
         intento++; // repetición de un enlace viejo que ya no sirve
         continue;
       }
       enlace = r;
     }
     if (!enlace) throw new Error('No se pudo obtener un enlace válido tras 3 intentos');
-    this.guardar(gid, enlace, calc.monto, calc.tasa, modo, intento);
-    this.log('info', 'Enlace creado', { pedido: pedido.name, link: enlace.id, monto: calc.monto, modo, replay: !!enlace.idempotent_replay });
-    return { estado: 'pendiente', url: enlace.url, monto: calc.monto, prueba: modo === 'test' };
+    const montoVes = Number(enlace.monto);
+    const tasa = tasaDelEnlace(enlace, precio);
+    this.guardar(gid, enlace, montoVes, tasa, modo, intento);
+    this.log('info', 'Enlace creado', { pedido: pedido.name, link: enlace.id, monto: montoVes, moneda: precio.envio.moneda, tasa, modo, replay: !!enlace.idempotent_replay });
+    return { estado: 'pendiente', url: enlace.url, monto: montoVes, prueba: modo === 'test' };
   }
 
   private guardar(gid: string, e: Enlace, monto: number, tasa: number, modo: 'test' | 'live', intento: number): void {

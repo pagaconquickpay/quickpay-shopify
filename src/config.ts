@@ -1,7 +1,11 @@
 // Configuración por variables de entorno. Una instancia de esta app atiende UNA tienda.
-// Ver .env.example y docs/shopify.md.
+// Ver .env.example y README.md.
 
-export type MonedaModo = 'ves' | 'tasa_fija';
+// ves       = la tienda vende en bolívares.
+// bcv       = la tienda vende en USD o EUR y QuickPay convierte con la tasa oficial del BCV al crear el enlace
+//             (moneda USD/EUR en POST /links; sin tasa confiable QuickPay responde 503 y no se crea el enlace).
+// tasa_fija = la tienda vende en otra moneda y el comercio fija la tasa (QUICKPAY_TASA).
+export type MonedaModo = 'ves' | 'bcv' | 'tasa_fija';
 
 export interface Config {
   puerto: number;
@@ -45,7 +49,7 @@ export function cargarConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const shop = req(env, 'SHOPIFY_SHOP').replace(/^https?:\/\//, '').replace(/\/+$/, '');
   const apiVersion = (env.SHOPIFY_API_VERSION || '2026-10').trim();
   const monedaModo = (env.QUICKPAY_MONEDA_MODO || 'ves').trim() as MonedaModo;
-  if (monedaModo !== 'ves' && monedaModo !== 'tasa_fija') throw new Error('QUICKPAY_MONEDA_MODO debe ser "ves" o "tasa_fija"');
+  if (monedaModo !== 'ves' && monedaModo !== 'bcv' && monedaModo !== 'tasa_fija') throw new Error('QUICKPAY_MONEDA_MODO debe ser "ves", "bcv" o "tasa_fija"');
   const tasa = parseTasa(env.QUICKPAY_TASA);
   if (monedaModo === 'tasa_fija' && tasa <= 0) throw new Error('QUICKPAY_TASA debe ser un número mayor que cero cuando QUICKPAY_MONEDA_MODO=tasa_fija');
   const key = req(env, 'QUICKPAY_API_KEY');

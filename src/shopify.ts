@@ -60,20 +60,31 @@ export class ShopifyAdmin {
     return d.data as T;
   }
 
+  // statusPageUrl es un campo de «datos protegidos de clientes»: una app sin esa aprobación recibe ACCESS_DENIED
+  // y el pedido entero falla (demo KAN-247, 7-dic). Se pide; si Shopify lo niega, se repite sin él: sólo se usa
+  // como success_url opcional del enlace, y el cobro no puede depender de eso.
+  private conStatusPage = true;
+
   async pedido(gid: string): Promise<PedidoShopify | null> {
-    const d = await this.graphql<{ order: null | {
+    type Resp = { shop?: { id: string }; order: null | {
       id: string; name: string; displayFinancialStatus: string | null; cancelledAt: string | null;
-      paymentGatewayNames: string[]; statusPageUrl: string | null;
+      paymentGatewayNames: string[]; statusPageUrl?: string | null;
       customer: { id: string } | null;
       totalOutstandingSet: { shopMoney: { amount: string; currencyCode: string } };
-    } }>(
-      `query($id: ID!) { order(id: $id) {
-        id name displayFinancialStatus cancelledAt paymentGatewayNames statusPageUrl
+    } };
+    const consulta = (conUrl: boolean) => `query($id: ID!) {${conUrl ? '' : ' shop { id }'} order(id: $id) {
+        id name displayFinancialStatus cancelledAt paymentGatewayNames${conUrl ? ' statusPageUrl' : ''}
         customer { id }
         totalOutstandingSet { shopMoney { amount currencyCode } }
-      } }`,
-      { id: gid },
-    );
+      } }`;
+    let d: Resp;
+    try {
+      d = await this.graphql<Resp>(consulta(this.conStatusPage), { id: gid });
+    } catch (e) {
+      if (!this.conStatusPage || !String(e).includes('statusPageUrl')) throw e;
+      this.conStatusPage = false;
+      d = await this.graphql<Resp>(consulta(false), { id: gid });
+    }
     const o = d.order;
     if (!o) return null;
     return {
@@ -85,7 +96,11 @@ export class ShopifyAdmin {
       currencyCode: o.totalOutstandingSet.shopMoney.currencyCode,
       totalOutstanding: Number(o.totalOutstandingSet.shopMoney.amount),
       customerId: o.customer?.id ?? null,
-      statusPageUrl: o.statusPageUrl,
+      // Sin statusPageUrl, la vuelta va al pedido en la cuenta del cliente (shopify.com/<tienda>/account/orders/<id>):
+      // en la demo del 7-dic el comprador pagó y se quedó en la página de QuickPay sin camino de regreso.
+      statusPageUrl: o.statusPageUrl ?? (d.shop?.id
+        ? `https://shopify.com/${d.shop.id.replace(/^.*\//, '')}/account/orders/${o.id.replace(/^.*\//, '')}`
+        : null),
     };
   }
 

@@ -34,17 +34,21 @@ El pedido se marca pagado sólo cuando QuickPay lo confirma: por el aviso firmad
 
 ## 2. Crea la app en el Dev Dashboard
 
-1. Entra al [Dev Dashboard](https://dev.shopify.com/dashboard/) con la cuenta de la organización de tu tienda y crea una app.
-2. Permisos (access scopes): `read_orders` y `write_orders`.
-3. Instala la app en tu tienda.
-4. En **Settings**, copia el **Client ID** y el **Client secret**.
+1. Entra al [Dev Dashboard](https://dev.shopify.com/dashboard/) con la cuenta de la organización de tu tienda y crea una app:
+   - **URL de la app:** tu `APP_URL` (paso 3).
+   - **Incrustar app en el panel de Shopify:** desmarcado. La app no tiene pantallas dentro de Shopify.
+   - **Alcances (scopes):** `read_orders,write_orders,read_customers`. `read_customers` sólo se usa para leer el `id` del cliente del pedido, para que un comprador no vea el estado del pago de otro.
+2. En **Configuración › Solicitudes de acceso**:
+   - **Datos protegidos de clientes › Gestionar:** solicita el **nivel 1** con el motivo **Funcionalidad de la app**. Los campos del nivel 2 (nombre, correo, teléfono, dirección) déjalos en «No solicitado»: la app no los usa. Sin el nivel 1, `shopify app deploy` falla con «This app is not approved to subscribe to webhook topics containing protected customer data».
+   - **Acceso a la red › Habilitar acceso a la red:** el botón de la página de gracias lo necesita para consultar el estado del pago a tu servidor.
+3. Instala la app en tu tienda desde el cuadro **Instalaciones** del panel de la app.
+4. En **Configuración**, copia el **ID de cliente** y el **secreto del cliente**.
 
 La app pide su token de acceso con esas credenciales (client credentials); los tokens vencen a las 24 horas y se renuevan solos. Si ya tenías una app personalizada creada en el admin antes del 1 de enero de 2026, puedes usar su token en `SHOPIFY_ADMIN_TOKEN`.
 
 ## 3. Pon en marcha el servidor
 
 ```bash
-cd shopify
 npm install
 npm run build
 cp .env.example .env    # y complétalo
@@ -59,7 +63,7 @@ npm start
 | `SHOPIFY_METODO_MANUAL` | El nombre exacto del método del paso 1. |
 | `QUICKPAY_API_KEY` | `tu-comercio:sk_test_…` para probar o `tu-comercio:sk_live_…` para cobrar. |
 | `QUICKPAY_WEBHOOK_SECRET` | Del paso 5. |
-| `QUICKPAY_MONEDA_MODO` | `ves` si tu tienda vende en bolívares, o `tasa_fija`. |
+| `QUICKPAY_MONEDA_MODO` | `ves` si tu tienda vende en bolívares; `bcv` si vende en dólares o euros (QuickPay convierte con la tasa oficial del BCV); `tasa_fija` si quieres fijar tú la tasa. |
 | `QUICKPAY_TASA` | Bolívares por 1 unidad de la moneda de tu tienda. Sólo con `tasa_fija`. |
 | `QUICKPAY_EXPIRA_HORAS` | Vigencia del enlace, de 1 a 720. Por omisión, 24. |
 | `DB_PATH` | Archivo SQLite donde se guarda la relación pedido ↔ enlace. Respáldalo. |
@@ -68,11 +72,11 @@ La app no guarda datos de tus clientes: sólo el número del pedido, el enlace, 
 
 ## 4. Publica la configuración y la extensión
 
-1. En `shopify.app.toml`, escribe tu `client_id` y cambia `quickpay-app.example.com` por tu `APP_URL`.
+1. En `shopify.app.toml`, escribe tu `client_id` y cambia `quickpay-app.example.com` por tu `APP_URL` (también en `[auth]`).
 2. En `extensions/quickpay-pago/src/config.js`, escribe tu `APP_URL`.
-3. Ejecuta `shopify app deploy`. Esto registra el webhook `orders/create` y publica la extensión.
-4. En el panel de la app, en **API access requests**, solicita **network access** para la extensión: la necesita para consultar el estado del pago a tu servidor.
-5. En tu admin, ve a **Configuración › Pago › Personalizar** y agrega el bloque **"Paga con QuickPay"** en la página de **Gracias** y en la página de **Estado del pedido**.
+3. Ejecuta `npx @shopify/cli@latest app deploy` (Shopify CLI 5). La primera vez te pide iniciar sesión en Shopify desde el navegador. Esto registra el webhook `orders/create` y publica la extensión.
+4. Si la versión pide permisos nuevos (por ejemplo, `read_customers`), acéptalos en tu tienda. Al aceptar, Shopify te lleva a tu `APP_URL`, que muestra «QuickPay para Shopify — Instalada».
+5. En tu admin, ve a **Configuración › Pago › Personalizar**. Con el selector de página de arriba elige **Agradecimiento** y, en **Principal**, usa **Agregar bloque › Paga con QuickPay**. Haz lo mismo en **Estado del pedido**. Guarda. En el editor el bloque dice «Preparando tu pago»: el pedido de ejemplo no existe, es normal.
 
 ## 5. Registra el webhook de QuickPay
 
@@ -100,11 +104,12 @@ Comprueba con un pedido de prueba que el aviso aparece: el nombre que Shopify le
 ## 7. Prueba sin mover dinero
 
 1. Usa una llave `sk_test_`.
-2. Haz una compra con "Paga con QuickPay".
-3. En la página de gracias, pulsa **Pagar con QuickPay**. La página de pago dice **"Modo prueba"**: elige cualquier banco, escribe un teléfono y una cédula de ejemplo, y cualquier clave de 8 dígitos (por ejemplo, `12345678`).
-4. El pedido pasa a **Pagado** en Shopify con la etiqueta `quickpay-pagado-prueba`.
+2. Haz una compra con "Paga con QuickPay" y finaliza el pedido.
+3. En la página de gracias, pulsa **Pagar con QuickPay**. La página de pago dice **"Modo prueba"**: elige cualquier banco, escribe un teléfono y una cédula de ejemplo, y cualquier clave de 8 dígitos para aprobar el pago. Con `11111111` el banco lo rechaza y con `22222222` queda procesando y se confirma solo en unos 30 segundos.
+4. Al confirmarse el pago, la página de QuickPay dice «Volviendo a …» y a los 3 segundos lleva a tu cliente a la página de su pedido en Shopify. Si el enlace venció o tu cliente elige **Cancelar y volver** después de un rechazo, también vuelve a su pedido, donde puede volver a pagar.
+5. El pedido pasa a **Pagado** en Shopify con la etiqueta `quickpay-pagado-prueba`.
 
-En modo prueba todo pago se aprueba: todavía no se puede simular un rechazo ni un vencimiento.
+Si tu tienda vende en dólares con `QUICKPAY_MONEDA_MODO=bcv`, el botón muestra el total en bolívares a la tasa BCV del momento y la página de pago muestra el precio en dólares y la tasa debajo del monto.
 
 ## Qué verás en tus pedidos
 
@@ -123,8 +128,9 @@ Los datos del pago quedan en los metacampos del pedido, en el espacio `quickpay`
 - **No es una pasarela dentro de la caja.** Tu cliente paga después de finalizar la compra. Para estar dentro de la caja, QuickPay tiene que ser aprobado como socio de pagos de Shopify.
 - **Pedidos sin pagar.** El pedido se crea antes del pago y reserva inventario. Si tu cliente nunca paga, cancélalo tú: la app no cancela pedidos.
 - **Una tienda por instalación.** Las credenciales client credentials sólo sirven para tiendas de la misma organización que la app. Atender a muchas tiendas con una sola app requiere otra forma de autorización y, para la tienda de apps, la revisión de Shopify.
-- **Moneda:** sólo bolívares. Con otra moneda necesitas una tasa fija escrita por ti; la app no consulta ninguna tasa.
+- **Moneda:** bolívares, o dólares y euros con `bcv`: QuickPay convierte al crear el enlace con la tasa oficial del BCV de ese momento y esa tasa queda fija en el enlace. Si en ese momento QuickPay no tiene una tasa confiable, no se crea el enlace (nunca se cobra con una tasa vieja): la página del pedido muestra «No pudimos cargar tu pago» y el enlace se crea cuando tu cliente vuelve a abrirla con una tasa disponible. Otras monedas sólo con `tasa_fija`.
+- **Vuelta a Shopify:** después de pagar, tu cliente vuelve a la página de estado de su pedido. Si Shopify no le da esa dirección a la app (es un dato protegido), vuelve a su pedido en su cuenta de cliente, donde Shopify puede pedirle un código por correo para entrar.
 - **Reembolsos:** la app no hace reembolsos.
 - **Pedido editado después de crear el enlace:** si cambia el saldo, la página del pedido ofrece un enlace nuevo. Si tu cliente paga el enlace viejo, el pedido queda con la etiqueta `quickpay-revisar`.
 - **Registro del pago en Shopify:** se usa "marcar como pagado" por el saldo pendiente. La referencia bancaria queda en los metacampos, no en la transacción.
-- **Probado** con pruebas automáticas contra un Shopify y un QuickPay simulados, y la extensión verificada contra los tipos oficiales de Shopify. Todavía no se probó en una tienda real.
+- **Probado** con pruebas automáticas contra un Shopify y un QuickPay simulados, y de punta a punta en una tienda de desarrollo de Shopify el 7 de diciembre de 2026 con una llave de prueba: compra, botón en la página del pedido, pago de prueba y pedido marcado pagado una sola vez.

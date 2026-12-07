@@ -4,6 +4,7 @@
 //   POST /webhooks/shopify/compliance      ← Shopify (datos de clientes; esta app no guarda datos personales)
 //   POST /webhooks/quickpay                ← QuickPay (firma v2)
 //   GET  /api/pago?order_id=…              ← extensión de la página de gracias / estado del pedido (session token)
+//   GET  /                                 ← página corta: la app está instalada (Shopify abre aquí la «URL de la app»)
 //   GET  /salud
 import express, { type Request, type Response } from 'express';
 import { pathToFileURL } from 'node:url';
@@ -27,6 +28,13 @@ export function crearApp(cfg: Config, servicio: Servicio, db: Db, log: Log = log
   const crudo = express.raw({ type: '*/*', limit: '1mb' });
 
   app.get('/salud', (_req, res) => { res.json({ ok: true }); });
+
+  // Shopify abre la «URL de la app» al instalarla y al aceptar permisos: sin esta página el comercio veía «Cannot GET /»
+  // y no sabía si la instalación había funcionado (demo del 7-dic-2026). No muestra datos de la tienda ni de pedidos.
+  app.get('/', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.type('html').send(PAGINA_INICIO);
+  });
 
   app.post('/webhooks/shopify/orders-create', crudo, async (req: Request, res: Response) => {
     const cuerpo = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
@@ -175,3 +183,33 @@ export function arrancar(cfg: Config = cargarConfig()) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   arrancar();
 }
+
+const PAGINA_INICIO = `<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>QuickPay para Shopify</title>
+<style>
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f5f7fb;color:#212426}
+  main{max-width:560px;margin:48px auto;padding:32px;background:#fff;border:1px solid #e3e8ef;border-radius:16px}
+  h1{font-size:22px;margin:0 0 12px} p,li{font-size:15px;line-height:1.55} ol{padding-left:20px}
+  .ok{display:inline-block;background:#e8f6ee;color:#16794a;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600;margin-bottom:16px}
+  a{color:#1975f1}
+</style>
+</head>
+<body>
+<main>
+  <span class="ok">Instalada</span>
+  <h1>QuickPay para Shopify</h1>
+  <p>Esta app conecta tu tienda con QuickPay para que tus clientes paguen en bolívares desde su banco.</p>
+  <ol>
+    <li>Tu cliente elige <strong>Paga con QuickPay</strong> al finalizar la compra.</li>
+    <li>En la página de confirmación y en la del estado del pedido le aparece el botón <strong>Pagar con QuickPay</strong>.</li>
+    <li>Cuando QuickPay confirma el pago, el pedido se marca como pagado en Shopify.</li>
+  </ol>
+  <p>No tienes que hacer nada más aquí. Guía completa: <a href="https://docs.pagaconquickpay.com">docs.pagaconquickpay.com</a>.</p>
+</main>
+</body>
+</html>`;

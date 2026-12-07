@@ -11,7 +11,7 @@ QuickPay no lo sea, esta app usa un **método de pago manual** ("Paga con QuickP
    `quickpay.*` (enlace, transacción, referencia) y la etiqueta `quickpay-pagado`.
 4. Respaldo: cada 10 minutos consulta `GET /links/:id` de los pedidos abiertos.
 
-Guía completa (instalación, prueba y limitaciones): [`../docs/shopify.md`](../docs/shopify.md).
+Guía completa (instalación, prueba y limitaciones): [`README.md`](README.md).
 
 ```bash
 npm install

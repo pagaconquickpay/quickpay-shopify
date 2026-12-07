@@ -22,7 +22,7 @@ const PUERTO_MOCK = 8797;
 const MOCK = `http://127.0.0.1:${PUERTO_MOCK}`;
 
 // ── Shopify simulado ────────────────────────────────────────────────────
-interface PedidoFalso { id: string; name: string; gateways: string[]; currency: string; outstanding: number; status: string; customer: string | null; cancelled: boolean; existe: boolean }
+interface PedidoFalso { id: string; name: string; gateways: string[]; currency: string; outstanding: number; status: string; customer: string | null; cancelled: boolean; existe: boolean; protegido?: boolean }
 const pedidos = new Map<string, PedidoFalso>();
 let markCalls = 0;
 let fallarMark = 0;
@@ -54,9 +54,11 @@ function shopifyFalso(): Server {
       if (query.includes('order(id')) {
         const p = pedidos.get(variables.id);
         if (!p || !p.existe) return send(200, { data: { order: null } });
-        return send(200, { data: { order: {
+        // Shopify real: sin «datos protegidos de clientes» aprobados, pedir statusPageUrl tumba la consulta entera.
+        if (p.protegido && query.includes('statusPageUrl')) return send(200, { errors: [{ message: 'This app is not approved to use the statusPageUrl field.', extensions: { code: 'ACCESS_DENIED' } }] });
+        return send(200, { data: { ...(query.includes('shop {') ? { shop: { id: 'gid://shopify/Shop/777' } } : {}), order: {
           id: p.id, name: p.name, displayFinancialStatus: p.status, cancelledAt: p.cancelled ? '2026-10-08T00:00:00Z' : null,
-          paymentGatewayNames: p.gateways, statusPageUrl: `https://${SHOP}/123/orders/abc/authenticate?key=k`,
+          paymentGatewayNames: p.gateways, ...(query.includes('statusPageUrl') ? { statusPageUrl: `https://${SHOP}/123/orders/abc/authenticate?key=k` } : {}),
           customer: p.customer ? { id: p.customer } : null,
           totalOutstandingSet: { shopMoney: { amount: String(p.outstanding), currencyCode: p.currency } },
         } } });
@@ -232,4 +234,49 @@ test('tienda en USD sin tasa no cobra; error de QuickPay 502 reintenta con la mi
   await mockApi('/_mock/fallar-proximo', { status: 502 });
   assert.equal((await ordersCreate(q)).body.estado, 'pendiente');
   assert.equal((await mockApi('/_mock/links')).creaciones - antes, 1, 'un solo enlace');
+});
+
+test('modo bcv: tienda en USD cobra en Bs con la tasa de QuickPay; sin tasa no crea enlace', async () => {
+  const cfg = (app.servicio as unknown as { cfg: { monedaModo: string } }).cfg;
+  cfg.monedaModo = 'bcv';
+  try {
+    await mockApi('/_mock/tasa', { usd: null });
+    const p = nuevoPedido(1010, { currency: 'USD', outstanding: 10 });
+    assert.equal((await ordersCreate(p)).body.estado, 'error', 'sin tasa confiable no se cobra');
+    assert.equal(linkDe(p.id), undefined);
+    await mockApi('/_mock/tasa', { usd: 936.3518 });
+    const r = await apiPago('1010');
+    assert.equal(r.body.estado, 'pendiente');
+    assert.equal(r.body.monto, 9363.52);
+    const l = linkDe(p.id)!;
+    assert.equal(l.monto, 9363.52);
+    assert.equal(l.tasa, 936.3518);
+    assert.equal((await apiPago('1010')).body.url, l.url, 'misma tasa y saldo: reutiliza el enlace');
+    await mockApi('/_mock/tasa', { usd: 950 });
+    assert.equal((await apiPago('1010')).body.url, l.url, 'la tasa nueva no cambia un enlace vigente');
+    const antes = markCalls;
+    await mockApi(`/_mock/pagar/${l.link_id}`, { webhook_url: `${APP}/webhooks/quickpay`, secreto: SECRETO_QP });
+    assert.equal(markCalls - antes, 1);
+    assert.equal(p.status, 'PAID');
+  } finally {
+    cfg.monedaModo = 'ves';
+    await mockApi('/_mock/tasa', { usd: 936.3518 });
+  }
+});
+
+test('página de inicio: la app instalada no responde «Cannot GET /»', async () => {
+  const r = await fetch(`${APP}/`);
+  assert.equal(r.status, 200);
+  const html = await r.text();
+  assert.match(html, /QuickPay para Shopify/);
+  assert.doesNotMatch(html, /sk_(test|live)_|myshopify\.com/, 'sin datos de la tienda ni llaves');
+});
+
+test('sin acceso a statusPageUrl: igual crea el enlace y la vuelta va al pedido en la cuenta del cliente', async () => {
+  const p = nuevoPedido(1011, { protegido: true });
+  assert.equal((await ordersCreate(p)).body.estado, 'pendiente');
+  const l = linkDe(p.id)!;
+  const creado = (await mockApi('/_mock/links')).links.find((x: { id: string }) => x.id === l.link_id);
+  assert.equal(creado.success_url, 'https://shopify.com/777/account/orders/1011');
+  assert.equal(creado.failure_url, 'https://shopify.com/777/account/orders/1011', 'si vence o lo rechazan, también vuelve al pedido');
 });

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { firmarQuickPay, verificarQuickPay, verificarSessionToken, verificarShopifyWebhook } from '../src/firmas.js';
-import { aBolivares, conceptoCorto, idempotencyKey, mismosCentimos } from '../src/quickpay.js';
+import { aBolivares, conceptoCorto, enlaceCoincide, idempotencyKey, mismosCentimos, precioPedido, tasaDelEnlace, type Enlace } from '../src/quickpay.js';
 import { cargarConfig, parseTasa } from '../src/config.js';
 import { gidPedido } from '../src/shopify.js';
 
@@ -85,6 +85,35 @@ test('configuración: valida llave, tasa y https', () => {
   assert.equal(cargarConfig(env).monedaModo, 'ves');
   assert.throws(() => cargarConfig({ ...env, QUICKPAY_API_KEY: 'sk_test_x' }), /formato/);
   assert.throws(() => cargarConfig({ ...env, QUICKPAY_MONEDA_MODO: 'tasa_fija' }), /QUICKPAY_TASA/);
+  assert.equal(cargarConfig({ ...env, QUICKPAY_MONEDA_MODO: 'bcv' }).monedaModo, 'bcv', 'bcv no exige QUICKPAY_TASA');
+  assert.throws(() => cargarConfig({ ...env, QUICKPAY_MONEDA_MODO: 'dolar' }), /"bcv"/);
   assert.throws(() => cargarConfig({ ...env, APP_URL: 'http://app.example.com' }), /https/);
   assert.equal(cargarConfig({ ...env, QUICKPAY_EXPIRA_HORAS: '9999' }).expiraHoras, 720);
+});
+
+test('precio del pedido: VES, bcv (USD/EUR los convierte QuickPay) y tasa fija', () => {
+  assert.deepEqual(precioPedido(1500.5, 'VES', 'bcv', 0), { ok: true, envio: { monto: 1500.5, moneda: 'VES' }, montoVes: 1500.5, tasa: 1 });
+  assert.deepEqual(precioPedido(10.005, 'USD', 'bcv', 0), { ok: true, envio: { monto: 10.01, moneda: 'USD' }, montoVes: null, tasa: null });
+  assert.deepEqual(precioPedido(5, 'eur', 'bcv', 0), { ok: true, envio: { monto: 5, moneda: 'EUR' }, montoVes: null, tasa: null });
+  assert.deepEqual(precioPedido(5, 'COP', 'bcv', 0), { ok: false, error: 'moneda_no_soportada_bcv' });
+  assert.deepEqual(precioPedido(10, 'USD', 'ves', 0), { ok: false, error: 'moneda_no_ves' });
+  assert.deepEqual(precioPedido(19.99, 'USD', 'tasa_fija', 36.5249), { ok: true, envio: { monto: 730.13, moneda: 'VES' }, montoVes: 730.13, tasa: 36.5249 });
+  assert.equal(precioPedido(0, 'USD', 'bcv', 0).ok, false);
+  // Revalidar un enlace en divisa con SU tasa: igual que una tasa fija.
+  assert.deepEqual(aBolivares(1, 'USD', 'bcv', 936.3518), { ok: true, monto: 936.35, tasa: 936.3518 });
+});
+
+test('enlace devuelto: coincide con el precio pedido y trae su tasa', () => {
+  const base = { id: 'l', url: 'u', moneda: 'VES', concepto: null, estado: 'pendiente', expires_at: '' } as const;
+  const usd = precioPedido(10, 'USD', 'bcv', 0);
+  const ves = precioPedido(1500.5, 'VES', 'ves', 0);
+  assert.ok(usd.ok && ves.ok);
+  const enUsd: Enlace = { ...base, monto: 9363.52, precio: { moneda: 'USD', monto: 10, tasa_bcv: 936.3518 } };
+  assert.equal(enlaceCoincide(enUsd, usd), true);
+  assert.equal(tasaDelEnlace(enUsd, usd), 936.3518);
+  assert.equal(enlaceCoincide({ ...enUsd, precio: { moneda: 'USD', monto: 9, tasa_bcv: 936.3518 } }, usd), false, 'otro precio');
+  assert.equal(enlaceCoincide({ ...enUsd, precio: null }, usd), false, 'enlace en VES no sirve para un precio en USD');
+  assert.equal(enlaceCoincide({ ...base, monto: 1500.5 }, ves), true);
+  assert.equal(enlaceCoincide({ ...base, monto: 1500.49 }, ves), false);
+  assert.equal(tasaDelEnlace({ ...base, monto: 1500.5 }, ves), 1);
 });
