@@ -21,7 +21,7 @@ El pedido se marca pagado sólo cuando QuickPay lo confirma: por el aviso firmad
 - Un servidor con Node.js 22.13 o superior y una dirección `https://` donde correr la app. Cada instalación atiende **una** tienda.
 - La app se crea en el **Dev Dashboard** de Shopify, en la misma organización que tu tienda.
 - Shopify CLI, para publicar la configuración y la extensión de la app.
-- Una cuenta de comercio en QuickPay con su llave de API y su cuenta de cobro cargada (hoy la exige también el modo prueba).
+- Una cuenta de comercio en QuickPay con su llave de API.
 
 ## 1. Crea el método de pago manual
 
@@ -103,7 +103,7 @@ Comprueba con un pedido de prueba que el aviso aparece: el nombre que Shopify le
 
 ## 7. Prueba sin mover dinero
 
-1. Ten tu cuenta de cobro cargada en el portal de QuickPay (hoy el modo prueba también la exige) y usa una llave `sk_test_`.
+1. Usa una llave `sk_test_`. Para probar no hace falta tener cargada la cuenta de cobro.
 2. Haz una compra con "Paga con QuickPay" y finaliza el pedido.
 3. En la página de gracias, pulsa **Pagar con QuickPay**. La página de pago dice **"Modo prueba"**: elige cualquier banco, escribe un teléfono y una cédula de ejemplo, y cualquier clave de 8 dígitos para aprobar el pago. Con `11111111` el banco lo rechaza y con `22222222` queda procesando y se confirma solo en unos 30 segundos.
 4. Al confirmarse el pago, la página de QuickPay dice «Volviendo a …» y a los 3 segundos lleva a tu cliente a la página de su pedido en Shopify. Si el enlace venció o tu cliente elige **Cancelar y volver** después de un rechazo, también vuelve a su pedido, donde puede volver a pagar.
